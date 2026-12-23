@@ -1,0 +1,12 @@
+{
+  "apiVersion": 1,
+  "id": "camera-context",
+  "name": "Camera Context",
+  "icon": "camera",
+  "version": "0.1.0",
+  "minAppVersion": "0.9.1",
+  "description": "Photograph your notebook, desk or other learning materials and attach the images to a LearnHarness session.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}
