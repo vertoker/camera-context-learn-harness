@@ -5,10 +5,10 @@ Bring your physical learning materials into [LearnHarness](https://github.com/am
 ## Use it
 
 1. Enable Camera Context in **Settings → Community plugins** and open its settings page.
-2. Select a video source for **Camera 1**. Start the live preview to see the available inputs and adjust the framing. Give the profile a descriptive name, such as *Notebook*.
-3. Configure rotation, mirroring, resolution, brightness, contrast, and text sharpness. When exposed by the camera driver, you can adjust exposure, focus, and hardware sharpness as well. Take a test photograph and save the settings.
-4. Open a teaching or practice session. Click the camera icon to take a photograph using the primary profile. Hold the button (or press Down Arrow while focused) to choose any configured camera. A thumbnail next to the button indicates the photos ready to attach.
-5. Write your message and send it normally. Click the thumbnail to review or remove pending photos before sending. You can also send a photograph without a text message where the native input supports images.
+2. Select a video source for **Camera 1**. If the browser needs permission to enumerate cameras, click **Enable camera access**. Give the profile a descriptive name, such as *Notebook*.
+3. Use the live preview above the settings to configure rotation, mirroring, resolution, brightness, contrast, and text sharpness. When exposed by the camera driver, exposure, focus, and hardware sharpness controls also appear. Changes are saved automatically.
+4. Open the paperclip menu in a new or existing learning session and select **Camera**. Choose a camera in the dialog and check the live preview.
+5. Click **Attach photo** to add the photograph to the native message draft. Write your message and send it normally, or remove the photograph using the native attachment controls. You can attach multiple photographs.
 
 The tutor can take a photograph through `camera_context_capture` when you explicitly ask, for example, “Take a photo of my notebook and check my working.” Named camera profiles help the tutor choose the right source. Use a vision-capable model.
 
@@ -16,13 +16,13 @@ The tutor can take a photograph through `camera_context_capture` when you explic
 
 Start with one camera profile; add more as needed and choose a primary one. Profiles can point to the same physical camera with different adjustments or to different devices. A missing selected camera is reported instead of falling back to another device.
 
-Optional local photo archiving is disabled by default. When enabled, manual, tutor-requested, and test photos are saved to the plugin data `photos/` directory, or to the absolute folder path you enter. Each photo has a unique timestamped filename. Deleting a pending attachment does not delete its archived copy.
+Optional local photo archiving is disabled by default. When enabled, learner and tutor-requested photographs are saved to the plugin data `photos/` directory, or to the absolute folder path you enter. Each photo has a unique timestamped filename. Deleting a pending attachment does not delete its archived copy.
 
-The camera is active only during an explicitly started preview or photograph capture. Camera Context uses browser camera capabilities and the selected LearnHarness model. Exact exposure and focus options depend on the operating system, driver, and camera. Brightness, contrast, and text sharpness are applied in the captured image and live preview. Camera focus and good lighting remain important for legible handwriting.
+The selected camera is active during the settings preview, the open capture dialog, or a requested agent photograph. Closing a preview or dialog releases the camera. Camera Context uses browser camera capabilities and the selected LearnHarness model. Exact exposure and focus options depend on the operating system, driver, and camera. Brightness, contrast, and text sharpness are applied in the captured image and live preview. Camera focus and good lighting remain important for legible handwriting.
 
 ## Install
 
-Requires LearnHarness 0.9.1 or later with the Plugin API v1 features used by this package.
+Requires LearnHarness 0.9.3 or later.
 
 Download the built ZIP from a release or install from a checkout. For development, locate the plugins directory in **Settings → Community plugins**, then run:
 
@@ -40,13 +40,14 @@ The plugin has no runtime npm dependencies. Node 22 or later is recommended for 
 npm run build
 npm test
 npm run test:browser
+npm run test:host
 ```
 
-The browser test uses a simulated camera in Chromium/Chrome. If Chrome is installed at a nonstandard path, set the `CHROME_PATH` environment variable. Tests exercise profile persistence, archive behavior, native attachment preparation, accepted-photo cleanup, press/hold behavior, the agent capture bridge, preview, orientation, and image processing. Actual device and model-provider behavior should also be checked in LearnHarness.
+The browser and host tests use a simulated camera in Chromium/Chrome. If Chrome is installed at a nonstandard path, set `CHROME_PATH`. The optional host integration test uses the installed LearnHarness 0.9.3 standalone server (set `LEARNHARNESS_SERVER` to its server directory if necessary) with an isolated temporary learning profile. It verifies the actual native settings and Camera menu, live capture dialog, and image attachment. No real device or model provider is used by these tests.
 
-The release archive contains the **contents** of `dist/` at its root. To publish through the LearnHarness community catalog, create a public GitHub repository with the `learnharness-plugin` topic, publish a stable release tagged `v0.1.0`, and attach the built `camera-context-0.1.0.zip` file.
+The release archive contains the **contents** of `dist/` at its root. To publish through the LearnHarness community catalog, create a public GitHub repository with the `learnharness-plugin` topic, publish a stable release tagged `v0.2.0`, and attach the built `camera-context-0.2.0.zip` file.
 
-LearnHarness currently exposes a submission interceptor and read-only session view information to plugins. Camera Context therefore displays its own pending attachment thumbnails in the session toolbar; the photographs become native image attachments in the chat when the learner submits.
+LearnHarness 0.9.3 does not expose a public paperclip-menu contribution. An isolated compatibility adapter adds Camera to that menu and attaches a photograph through the native clipboard-image input. The settings controls and capture dialog use the public plugin UI API. Photos are sent only when the learner submits the original message.
 
 ## License
 

@@ -12,9 +12,9 @@ const browser = [process.env.CHROME_PATH, "C:/Program Files/Google/Chrome/Applic
 assert.ok(browser, "Set CHROME_PATH to a Chromium or Chrome executable.");
 const profile = await mkdtemp(join(tmpdir(), "camera-context-chromium-"));
 const server = createServer(async (req, res) => {
-  if (req.url === "/") { res.setHeader("Content-Type", "text/html"); res.end('<!doctype html><meta charset="utf-8"><div id="settings"></div><div id="toolbar"></div>'); return; }
+  if (req.url === "/") { res.setHeader("Content-Type", "text/html"); res.end('<!doctype html><meta charset="utf-8"><div id="settings"></div><div data-attachment-composer><form data-testid="composer"><div role="textbox" contenteditable="true">My working</div><button type="button" data-testid="attach-files" aria-expanded="false">Attach files</button></form></div>'); return; }
   const filename = req.url.slice(1);
-  if (!["main.js", "assets/camera.js", "assets/settings.js", "assets/drafts.js"].includes(filename)) { res.writeHead(404).end(); return; }
+  if (!["main.js", "assets/camera.js", "assets/settings.js", "assets/preview.js", "assets/attachment.js", "assets/capture-dialog.js"].includes(filename)) { res.writeHead(404).end(); return; }
   res.setHeader("Content-Type", "text/javascript");
   res.end(await readFile(join(root, filename)));
 });
@@ -78,10 +78,30 @@ try {
       const image = await capturePhoto(profile, controller.signal);
       assert(image.mimeType === "image/jpeg" && image.data.length > 100, "Capture returns native JPEG content");
 
-      const settings = { primaryId: profile.id, profiles: [profile, { ...profile, id: "board", name: "Whiteboard" }], archiveEnabled: false, archivePath: "" };
-      const captures = [], calls = [], completed = [];
+      let settings = { primaryId: profile.id, profiles: [profile, { ...profile, id: "board", name: "Whiteboard" }], archiveEnabled: false, archivePath: "" };
+      const captures = [], calls = [], completed = [], rows = new Map(), attachments = [];
       const contextController = new AbortController();
-      let mountSettings, toolbar, interceptor, notification, menuItems;
+      let mountSettings, notification;
+      const editor = document.querySelector('[role="textbox"]');
+      const composer = editor.closest('form');
+      const paperclip = composer.querySelector('[data-testid="attach-files"]');
+      paperclip.onclick = () => {
+        const previous = document.querySelector('[data-testid="attachment-popup"]');
+        if (previous) { previous.remove(); paperclip.setAttribute("aria-expanded", "false"); return; }
+        const popup = document.createElement("div");
+        popup.setAttribute("data-testid", "attachment-popup"); popup.setAttribute("role", "menu");
+        for (const label of ["Files", "Folder"]) { const button = document.createElement("button"); button.setAttribute("role", "menuitem"); button.textContent = label; popup.append(button); }
+        paperclip.setAttribute("aria-expanded", "true"); document.body.append(popup);
+      };
+      editor.addEventListener("paste", event => {
+        for (const file of event.clipboardData.files) {
+          attachments.push(file);
+          let list = composer.querySelector('[data-testid="pending-images"]');
+          if (!list) { list = document.createElement("ul"); list.setAttribute("data-testid", "pending-images"); composer.prepend(list); }
+          const item = document.createElement("li"); item.textContent = file.name; list.append(item);
+        }
+        event.preventDefault();
+      });
       const ctx = {
         signal: contextController.signal,
         call: async (name, value) => {
@@ -90,13 +110,34 @@ try {
           if (name === "record-photo") { captures.push(value); return {}; }
           if (name === "claim-capture") return { token: "token", profile: settings.profiles[1] };
           if (name === "complete-capture") { completed.push(value); return true; }
-          if (name === "save-settings") return { settings: value };
+          if (name === "save-settings") { settings = structuredClone(value); return { settings }; }
           throw new Error(name);
         },
-        registerSettings(value) { mountSettings = value; }, registerTopBarItem(value) { toolbar = value; },
-        registerSubmissionInterceptor(value) { interceptor = value; }, onNotification(value) { notification = value; },
-        registerToolRenderer() {}, onResync() {}, cleanup() {}, refreshSubmissions() {},
-        ui: { openMenu(anchor, props) { menuItems = props.items; return { dispose() {} }; }, openPopover() { return { dispose() {} }; } },
+        registerSettings(value) { mountSettings = value; }, onNotification(value) { notification = value; },
+        registerToolRenderer() {}, cleanup() {},
+        ui: {
+          mountSettingsRows(slot, props) {
+            const update = value => { for (const row of value.rows) rows.set(row.key, row); };
+            update(props); return { update, dispose() {} };
+          },
+          mountButton(slot, props, { signal }) {
+            const button = document.createElement("button"); button.type = "button"; slot.append(button);
+            let current = props;
+            const update = patch => { current = { ...current, ...patch }; button.textContent = current.label; button.disabled = !!current.disabled; };
+            update(props);
+            button.addEventListener("click", () => current.onClick(), { signal });
+            return { update, dispose() { button.remove(); } };
+          },
+          openDialog(props) {
+            const controller = new AbortController();
+            const modal = document.createElement("div"); modal.setAttribute("data-plugin-ui-dialog", ""); document.body.append(modal);
+            const cleanup = props.content(modal, controller.signal);
+            const close = document.createElement("button"); close.textContent = "Close dialog"; modal.append(close);
+            const dispose = () => { controller.abort(); cleanup?.(); modal.remove(); };
+            close.onclick = () => { props.onClose?.(); dispose(); };
+            return { dispose };
+          },
+        },
         app: { openSettings() {} },
       };
       const { activate } = await import("/main.js");
@@ -105,41 +146,40 @@ try {
       await wait(50);
       assert(streams.length === prior, "Activation does not open a camera");
       const settingsController = new AbortController();
-      await mountSettings(document.getElementById("settings"), settingsController.signal);
-      assert(streams.length === prior, "Settings do not open a camera until requested");
-      const findButton = label => Array.from(document.querySelectorAll("#settings button")).find(button => button.textContent === label);
-      findButton("Start preview").click();
+      const unmountSettings = await mountSettings(document.getElementById("settings"), settingsController.signal);
       await until(() => !document.querySelector("#settings canvas").hidden, "Settings preview did not start");
       assert(document.querySelector("#settings canvas").width > 1, "Preview displays a frame");
-      findButton("Test photograph").click();
-      await until(() => captures.length === 1, "Settings test photograph did not produce image");
-      assert(document.querySelector("#settings .cc-test-photo img"), "Test photo is shown");
-      settingsController.abort();
+      assert(document.querySelector(".cc-settings").firstElementChild.querySelector(".cc-preview-stage"), "Preview must be above settings");
+      assert(rows.has("profile") && rows.has("resolution") && rows.has("textSharpness"), "Native settings rows are used");
+      rows.get("contrast").onChange(135); rows.get("brightness").onChange(110);
+      await until(() => settings.profiles[0].contrast === 135 && settings.profiles[0].brightness === 110, "Settings must autosave");
+      settingsController.abort(); unmountSettings?.();
 
-      const mountController = new AbortController();
-      toolbar.mount(document.getElementById("toolbar"), { signal: mountController.signal, readContext: () => ({ surface: "session", sessionId: "chat" }) });
-      const button = document.querySelector("#toolbar .cc-icon-button");
-      button.click();
-      await until(() => captures.length === 2, "Manual button did not capture");
-      assert(captures[1].profileName === "Notebook", "Short click uses primary camera");
-      assert(!document.querySelector("#toolbar .cc-pending-button").hidden, "Pending photograph is visible");
-      let accepted;
-      const result = interceptor.intercept({ type: "text", content: { text: "My answer", images: [] } }, { sessionId: "chat", onAccepted(callback) { accepted = callback; } });
-      assert(result.content.images.length === 1 && result.content.images[0].mimeType === "image/jpeg", "Manual capture attaches a native image");
-      accepted();
-      assert(document.querySelector("#toolbar .cc-pending-button").hidden, "Acknowledgement removes captured draft");
-      button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, isPrimary: true }));
-      await until(() => menuItems, "Long press did not open camera menu");
-      button.dispatchEvent(new PointerEvent("pointerup")); button.click();
-      assert(captures.length === 2, "Long press should not trigger primary capture");
-      menuItems[1].onSelect();
-      await until(() => captures.length === 3, "Profile selection did not capture");
-      assert(captures[2].profileName === "Whiteboard", "Selected camera profile should be used");
+      async function openPicker() {
+        paperclip.click();
+        await until(() => document.querySelector("[data-camera-context-menu-item]"), "Camera menu item missing");
+        assert(document.querySelectorAll('[data-testid="attachment-popup"] button').length === 3, "Native menu contains Files, Folder and Camera");
+        document.querySelector("[data-camera-context-menu-item]").click();
+        await until(() => document.querySelector(".cc-capture-dialog canvas"), "Camera dialog missing");
+        const button = label => Array.from(document.querySelectorAll(".cc-capture-dialog button")).find(item => item.textContent === label);
+        await until(() => !button("Attach photo").disabled, "Preview never became ready");
+        return button;
+      }
+      let button = await openPicker();
+      button("Attach photo").click();
+      await until(() => attachments.length === 1 && captures.length === 1, "Native image paste did not occur");
+      assert(captures[0].profileName === "Notebook" && attachments[0].type === "image/jpeg", "Primary profile supplies a JPEG attachment");
+      assert(editor.textContent === "My working", "Native attachment preserves editor text");
+      button = await openPicker(); button("Whiteboard").click();
+      await until(() => !button("Attach photo").disabled, "Selected camera did not become ready");
+      button("Attach photo").click();
+      await until(() => attachments.length === 2 && captures.length === 2, "Second native attachment missing");
+      assert(captures[1].profileName === "Whiteboard", "Selected camera profile should be used");
       notification({ topic: "capture-requested", data: { id: "request" } });
       await until(() => completed.length === 1, "Agent request did not complete");
       assert(completed[0].image?.mimeType === "image/jpeg" && completed[0].token === "token", "Agent receives image from selected camera");
       assert(streams.every(stream => stream.getTracks().every(track => track.readyState === "ended")), "Every camera stream must be released");
-      mountController.abort(); contextController.abort(); controller.abort();
+      contextController.abort(); controller.abort();
       return { fakeWebcam: width + "x" + height, captures: captures.length + completed.length, passed: true };
     }.toString()})()` } }));
   });
