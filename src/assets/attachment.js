@@ -8,25 +8,36 @@ const ITEM = '[data-camera-context-menu-item]';
 const COMPOSER = '[data-testid="composer"]';
 const EDITOR = '[role="textbox"][contenteditable="true"]';
 
-export function installCameraMenu({ signal, onOpen, document: doc = document }) {
+export function installCameraMenu({ signal, onMenuOpen, onMenuClose, onOpen, document: doc = document }) {
   let origin;
   let item;
 
+  function clear() {
+    if (origin) onMenuClose(origin);
+    item?.remove();
+    item = undefined;
+    origin = undefined;
+  }
+
   function remember(event) {
     const anchor = event.target instanceof Element ? event.target.closest(TRIGGER) : null;
-    if (!anchor || anchor.getAttribute("aria-disabled") === "true") return;
+    if (!anchor || anchor === origin?.anchor || anchor.getAttribute("aria-disabled") === "true") return;
     const composer = anchor.closest(COMPOSER);
     if (!composer?.closest("[data-attachment-composer]")) return;
     const editor = composer.querySelector(EDITOR);
-    if (editor) origin = { anchor, composer, editor };
+    if (!editor) return;
+    clear();
+    origin = { anchor, composer, editor };
   }
 
   function scan() {
     if (signal.aborted || !origin) return;
     if (!origin.anchor.isConnected || origin.anchor.getAttribute("aria-expanded") !== "true") {
-      item?.remove(); item = undefined; origin = undefined; return;
+      clear();
+      return;
     }
     const menu = doc.querySelector(MENU);
+    if (item && !menu?.contains(item)) { clear(); return; }
     if (!menu || menu.querySelector(ITEM)) return;
     const example = menu.querySelector('button[role="menuitem"]');
     if (!example) return;
@@ -44,13 +55,15 @@ export function installCameraMenu({ signal, onOpen, document: doc = document }) 
       if (!signal.aborted) onOpen(source);
     }, { signal });
     menu.append(item);
+    onMenuOpen(source);
   }
 
   doc.addEventListener("click", remember, { capture: true, signal });
   const observer = new MutationObserver(scan);
   observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded", "role"] });
-  signal.addEventListener("abort", () => { observer.disconnect(); item?.remove(); }, { once: true });
-  return () => { observer.disconnect(); item?.remove(); };
+  const dispose = () => { observer.disconnect(); clear(); };
+  signal.addEventListener("abort", dispose, { once: true });
+  return dispose;
 }
 
 export function composerAvailable(origin) {

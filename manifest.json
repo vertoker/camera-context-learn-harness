@@ -3,9 +3,9 @@
   "id": "camera-context",
   "name": "Camera Context",
   "icon": "camera",
-  "version": "0.2.0",
+  "version": "0.7.0",
   "minAppVersion": "0.9.3",
-  "description": "Photograph your notebook, desk or other learning materials and attach the images to a LearnHarness session.",
+  "description": "Preview, crop, and attach photos of your notebook or whiteboard in LearnHarness, or ask your tutor to take one.",
   "main": "main.js",
   "backend": "backend.cjs",
   "styles": "styles.css"

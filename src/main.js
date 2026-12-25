@@ -1,10 +1,21 @@
-import { capturePhoto, imageUrl } from "./assets/camera.js";
+import { capturePhoto, imageUrl, isSystemCameraId } from "./assets/camera.js";
 import { attachPhotograph, composerAvailable, installCameraMenu, waitForPaperclipClose } from "./assets/attachment.js";
 import { openCaptureDialog } from "./assets/capture-dialog.js";
+import { preparePreviewCamera } from "./assets/preview.js";
 import { mountSettings } from "./assets/settings.js";
 
 const TOOL_NAME = "camera_context_capture";
 const errorText = error => error instanceof Error ? error.message : String(error);
+const PNG_CHUNK_BYTES = 3 * 1024 * 1024;
+
+function base64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
 
 function node(tag, className = "", text = "") {
   const element = document.createElement(tag);
@@ -18,9 +29,13 @@ export function activate(ctx) {
   let busy = false;
   let opening = false;
   let captureDialog;
+  let warmup;
   let settingsSave = Promise.resolve();
   const agentRequests = new Map();
-  const setPreviewStop = stop => { previewStop = stop; };
+  const setPreviewStop = stop => {
+    previewStop = stop;
+    return () => { if (previewStop === stop) previewStop = undefined; };
+  };
 
   function notice(message) {
     if (ctx.signal.aborted) return;
@@ -29,11 +44,32 @@ export function activate(ctx) {
     } }, { signal: ctx.signal });
   }
 
-  async function takePhoto(profile, signal) {
+  async function takePhoto(profile, signal, png) {
     if (busy) throw new Error("Another camera capture is in progress.");
     busy = true;
-    try { previewStop?.(); return await capturePhoto(profile, AbortSignal.any([ctx.signal, signal])); }
+    try {
+      cancelWarmup();
+      previewStop?.();
+      return await capturePhoto(profile, AbortSignal.any([ctx.signal, signal]), ctx, { png });
+    }
     finally { busy = false; }
+  }
+
+  async function uploadPng(png, signal) {
+    const blob = await png?.catch(() => undefined);
+    if (!blob?.size || signal.aborted) return;
+    const id = crypto.randomUUID();
+    try {
+      for (let offset = 0; offset < blob.size; offset += PNG_CHUNK_BYTES) {
+        const data = await base64(blob.slice(offset, offset + PNG_CHUNK_BYTES, blob.type));
+        if (signal.aborted) throw signal.reason;
+        await ctx.call("upload-photo-png", { id, index: offset / PNG_CHUNK_BYTES, data });
+      }
+      return id;
+    } catch {
+      void ctx.call("discard-photo-png", { id }).catch(() => {});
+      // Completion still delivers the JPEG; the backend reports an archive warning.
+    }
   }
 
   async function agentCapture(id) {
@@ -44,9 +80,14 @@ export function activate(ctx) {
     try {
       claim = await ctx.call("claim-capture", { id });
       if (!claim || controller.signal.aborted || ctx.signal.aborted) return;
-      const image = await takePhoto(claim.profile, controller.signal);
-      if (controller.signal.aborted || ctx.signal.aborted) return;
-      await ctx.call("complete-capture", { id, token: claim.token, image });
+      const signal = AbortSignal.any([controller.signal, ctx.signal]);
+      const { image, archivePng } = await takePhoto(claim.profile, signal, claim.png);
+      const pngUploadId = await uploadPng(archivePng, signal);
+      if (signal.aborted) {
+        if (pngUploadId) void ctx.call("discard-photo-png", { id: pngUploadId }).catch(() => {});
+        return;
+      }
+      await ctx.call("complete-capture", { id, token: claim.token, image, pngUploadId });
     } catch (error) {
       if (claim && !controller.signal.aborted && !ctx.signal.aborted) {
         await ctx.call("complete-capture", { id, token: claim.token, error: errorText(error) }).catch(() => {});
@@ -54,9 +95,11 @@ export function activate(ctx) {
     } finally { agentRequests.delete(id); }
   }
 
-  async function finishPhoto(origin, image, profileName) {
+  async function finishPhoto(origin, { image, archivePng }, profileName) {
     if (ctx.signal.aborted) return;
-    const archived = ctx.call("record-photo", { image, profileName }).catch(error => ({ warning: errorText(error) }));
+    const archived = uploadPng(archivePng, ctx.signal)
+      .then(pngUploadId => ctx.call("record-photo", { image, profileName, pngUploadId }))
+      .catch(error => ({ warning: errorText(error) }));
     try {
       // The native modal must release its interaction layer before clipboard paste.
       for (let attempt = 0; attempt < 30; attempt++) {
@@ -74,24 +117,58 @@ export function activate(ctx) {
     }
   }
 
+  async function loadSettings() {
+    await settingsSave;
+    return (await ctx.call("get-settings")).settings;
+  }
+
+  function cancelWarmup(entry = warmup) {
+    if (!entry || warmup !== entry) return;
+    warmup = undefined;
+    clearTimeout(entry.timer);
+    entry.camera?.abort();
+  }
+
+  function beginWarmup(origin) {
+    if (busy || opening || captureDialog || previewStop || ctx.signal.aborted) return;
+    cancelWarmup();
+    const entry = { origin, settings: loadSettings() };
+    warmup = entry;
+    entry.timer = setTimeout(() => cancelWarmup(entry), 10000);
+    void entry.settings.then(settings => {
+      if (warmup !== entry || ctx.signal.aborted || !settings.warmupEnabled) return;
+      const profile = settings.profiles.find(profile => profile.id === settings.primaryId);
+      if (isSystemCameraId(profile?.deviceId)) entry.camera = preparePreviewCamera(profile, ctx.signal, ctx);
+    }).catch(() => {});
+  }
+
   async function openFromMenu(origin) {
     if (opening || captureDialog || ctx.signal.aborted) return;
     opening = true;
+    const entry = warmup?.origin === origin ? warmup : undefined;
+    if (entry) {
+      entry.selected = true;
+      clearTimeout(entry.timer);
+    }
     try {
       if (!await waitForPaperclipClose(origin, ctx.signal)) return;
+      const settings = await (entry?.settings ?? loadSettings());
       if (busy) { notice("Another camera capture is in progress."); return; }
-      await settingsSave;
-      const { settings } = await ctx.call("get-settings");
       if (ctx.signal.aborted || !composerAvailable(origin)) return;
       origin.pathname = ctx.app.pathname?.();
       previewStop?.();
       origin.anchor.focus();
       captureDialog = openCaptureDialog(ctx, settings, {
         onPhoto: (image, name) => finishPhoto(origin, image, name),
+        warmCamera: entry && warmup === entry ? entry.camera : undefined,
         onClosed: () => { captureDialog = undefined; }, setPreviewStop,
       });
+      if (warmup === entry) warmup = undefined;
     } catch (error) { notice(errorText(error)); }
-    finally { opening = false; }
+    finally {
+      if (entry) cancelWarmup(entry);
+      opening = false;
+    }
   }
 
   ctx.onNotification(event => {
@@ -99,10 +176,16 @@ export function activate(ctx) {
     if (event.topic === "capture-cancelled") agentRequests.get(event.data?.id)?.abort();
   });
   ctx.registerSettings(async (container, signal) => {
+    cancelWarmup();
     await settingsSave;
     if (!signal.aborted) return mountSettings(container, signal, ctx, { setPreviewStop, trackSave: task => { settingsSave = task; } });
   });
-  const removeMenu = installCameraMenu({ signal: ctx.signal, onOpen: origin => { void openFromMenu(origin); } });
+  const removeMenu = installCameraMenu({
+    signal: ctx.signal,
+    onMenuOpen: beginWarmup,
+    onMenuClose: origin => { if (warmup?.origin === origin && !warmup.selected) cancelWarmup(); },
+    onOpen: origin => { void openFromMenu(origin); },
+  });
 
   ctx.registerToolRenderer({ toolName: TOOL_NAME, mount(container, tool) {
     const card = node("div", "cc-tool-card");
@@ -122,7 +205,7 @@ export function activate(ctx) {
   } });
 
   ctx.cleanup(() => {
-    removeMenu(); captureDialog?.dispose(); previewStop?.();
+    removeMenu(); cancelWarmup(); captureDialog?.dispose(); previewStop?.();
     for (const controller of agentRequests.values()) controller.abort();
     agentRequests.clear();
   });

@@ -1,24 +1,29 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { registerWindowsCameras, validResolution } = require("./windows-camera.cjs");
+const { DEFAULT_TEMPLATE, createPhotoArchive, validateTemplate } = require("./photo-archive.cjs");
 
 const TOOL_NAME = "camera_context_capture";
 const AGENTS = ["prober", "teacher", "practice"];
 const CAPTURE_TIMEOUT = 25000;
 const MAX_IMAGE_LENGTH = 4 * 1024 * 1024;
-const RESOLUTIONS = new Set(["auto", "720p", "1080p", "2160p"]);
 const MODES = new Set(["none", "manual", "single-shot", "continuous"]);
 const CONTROL_NAMES = ["exposureCompensation", "exposureTime", "focusDistance", "sharpness"];
 
 function defaultProfile() {
   return {
-    id: "camera-1", name: "Camera 1", description: "", deviceId: "", rotation: 0,
+    id: "camera-1", name: "Camera 1", description: "", deviceId: "", deviceLabel: "", deviceOrigin: "", reconnectByLabel: false,
+    rotation: 0,
     mirrorX: false, mirrorY: false, resolution: "auto", brightness: 100, contrast: 100, imageSharpness: 0, controls: {},
   };
 }
 
 function defaultSettings() {
-  return { primaryId: "camera-1", profiles: [defaultProfile()], archiveEnabled: false, archivePath: "" };
+  return {
+    primaryId: "camera-1", profiles: [defaultProfile()], warmupEnabled: false, cropEnabled: true, archiveEnabled: false,
+    archivePath: "", archiveFormat: "png", archiveTemplate: DEFAULT_TEMPLATE,
+  };
 }
 
 function object(value) {
@@ -48,7 +53,7 @@ function validateProfile(input) {
   const id = text(p.id, 80, "profile ID", true);
   if (!/^[a-z0-9-]+$/.test(id)) throw new Error("Invalid profile ID.");
   if (![0, 90, 180, 270].includes(p.rotation)) throw new Error("Invalid rotation.");
-  if (!RESOLUTIONS.has(p.resolution)) throw new Error("Invalid resolution.");
+  if (!validResolution(p.resolution)) throw new Error("Invalid resolution.");
   const controlInput = object(p.controls ?? {});
   const controls = {};
   for (const key of CONTROL_NAMES) {
@@ -63,7 +68,10 @@ function validateProfile(input) {
   return {
     id, name: text(p.name, 100, "camera name", true).trim(),
     description: text(p.description, 1000, "camera description"),
-    deviceId: text(p.deviceId, 512, "device ID"), rotation: p.rotation,
+    deviceId: text(p.deviceId, 512, "device ID"), deviceLabel: text(p.deviceLabel ?? "", 512, "device label"),
+    deviceOrigin: text(p.deviceOrigin ?? "", 512, "device origin"),
+    reconnectByLabel: boolean(p.reconnectByLabel ?? false, "device reconnection option"),
+    rotation: p.rotation,
     mirrorX: boolean(p.mirrorX, "horizontal mirror"), mirrorY: boolean(p.mirrorY, "vertical mirror"),
     resolution: p.resolution, brightness: number(p.brightness ?? 100, 25, 200, "brightness"),
     contrast: number(p.contrast ?? 100, 25, 300, "contrast"), imageSharpness: number(p.imageSharpness ?? 0, 0, 100, "image sharpness"), controls,
@@ -80,7 +88,13 @@ function validateSettings(input) {
   if (!profiles.some(p => p.id === value.primaryId)) throw new Error("Select a primary camera.");
   const archivePath = text(value.archivePath, 4096, "archive folder").trim();
   if (archivePath && !path.isAbsolute(archivePath)) throw new Error("Enter an absolute archive folder path.");
-  return { profiles, primaryId: value.primaryId, archiveEnabled: boolean(value.archiveEnabled, "archive option"), archivePath };
+  const archiveFormat = value.archiveFormat ?? "png";
+  if (archiveFormat !== "png" && archiveFormat !== "jpeg") throw new Error("Select PNG or JPEG.");
+  return {
+    profiles, primaryId: value.primaryId, warmupEnabled: boolean(value.warmupEnabled ?? false, "camera warmup option"),
+    cropEnabled: boolean(value.cropEnabled ?? true, "crop option"), archiveEnabled: boolean(value.archiveEnabled, "archive option"),
+    archivePath, archiveFormat, archiveTemplate: validateTemplate(value.archiveTemplate ?? DEFAULT_TEMPLATE),
+  };
 }
 
 function validateImage(input) {
@@ -115,25 +129,13 @@ function loadSettings(filename) {
 }
 
 function activate(ctx) {
+  registerWindowsCameras(ctx);
   const filename = path.join(ctx.dataDirectory, "settings.json");
-  const defaultArchivePath = path.join(ctx.dataDirectory, "photos");
+  const archive = createPhotoArchive(ctx.dataDirectory, saveSettings);
   let settings = loadSettings(filename);
   let pending = null;
 
-  const snapshot = () => ({ settings: structuredClone(settings), defaultArchivePath });
-  const archive = (photo, profileName) => {
-    if (!settings.archiveEnabled) return {};
-    try {
-      const directory = settings.archivePath || defaultArchivePath;
-      fs.mkdirSync(directory, { recursive: true });
-      const slug = profileName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "camera";
-      const filename = `${new Date().toISOString().replace(/[:.]/g, "-")}-${slug}-${randomUUID()}.jpg`;
-      fs.writeFileSync(path.join(directory, filename), photo.bytes, { flag: "wx" });
-      return { archived: true };
-    } catch (error) {
-      return { warning: `Photo was taken, but could not be archived: ${error.message}` };
-    }
-  };
+  const snapshot = () => ({ settings: structuredClone(settings), defaultArchivePath: archive.defaultPath, windows: process.platform === "win32" });
 
   function settle(request, error, result) {
     if (pending !== request) return;
@@ -149,7 +151,7 @@ function activate(ctx) {
   function requestCapture(profile, signal) {
     if (ctx.signal.aborted || signal?.aborted) throw new Error("Capture cancelled.");
     if (pending) throw new Error("Another camera capture is in progress.");
-    if (!profile.deviceId) throw new Error(`Choose a video source for ${profile.name} in Camera Context settings.`);
+    if (!profile.deviceId || profile.deviceId === "default") throw new Error(`Choose a system camera for ${profile.name} in Camera Context settings.`);
     return new Promise((resolve, reject) => {
       const request = { id: randomUUID(), profile: structuredClone(profile), resolve, reject, signal, token: null };
       request.cancel = () => settle(request, new Error("Capture cancelled."));
@@ -170,12 +172,15 @@ function activate(ctx) {
   });
   ctx.handle("record-photo", input => {
     const value = object(input);
-    return archive(validateImage(value.image), text(value.profileName, 100, "profile name", true));
+    return archive.save(settings, validateImage(value.image).bytes, text(value.profileName, 100, "profile name", true), value.pngUploadId);
   });
+  ctx.handle("validate-photo-template", input => validateTemplate(input?.template));
+  ctx.handle("upload-photo-png", archive.upload);
+  ctx.handle("discard-photo-png", input => archive.discard(input?.id));
   ctx.handle("claim-capture", input => {
     if (!pending || pending.id !== input?.id || pending.token) return null;
     pending.token = randomUUID();
-    return { token: pending.token, profile: structuredClone(pending.profile) };
+    return { token: pending.token, profile: structuredClone(pending.profile), png: settings.archiveEnabled && settings.archiveFormat === "png" };
   });
   ctx.handle("complete-capture", input => {
     const request = pending;
@@ -186,7 +191,7 @@ function activate(ctx) {
     }
     try {
       const photo = validateImage(input.image);
-      const archived = archive(photo, request.profile.name);
+      const archived = archive.save(settings, photo.bytes, request.profile.name, input.pngUploadId);
       settle(request, null, { image: photo.image, profile: request.profile, ...archived });
     } catch (error) { settle(request, error); }
     return true;
@@ -208,7 +213,7 @@ function activate(ctx) {
       return { content: [{ type: "text", text: message }, result.image], details: { profileName: profile.name, archived: result.archived ?? false, warning: result.warning } };
     },
   }] });
-  ctx.cleanup(() => { if (pending) settle(pending, new Error("Camera Context was disabled.")); });
+  ctx.cleanup(() => { archive.cleanup(); if (pending) settle(pending, new Error("Camera Context was disabled.")); });
 }
 
 module.exports = { activate, defaultProfile, defaultSettings, validateSettings, validateImage };

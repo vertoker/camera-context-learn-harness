@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, existsSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
 import backend from "../src/backend.cjs";
 
 const jpeg = { type: "image", mimeType: "image/jpeg", data: Buffer.from([255, 216, 1, 2, 255, 217]).toString("base64") };
@@ -37,7 +38,7 @@ function configure(f, archiveEnabled = false, archivePath = "") {
   return f.call("save-settings", settings).settings;
 }
 
-test("starts with one primary camera, neutral corrections and disabled archiving", t => {
+test("starts with one primary camera, neutral corrections and disabled archiving and warmup", t => {
   const f = fixture(t);
   const { settings } = f.call("get-settings");
   assert.equal(settings.profiles.length, 1);
@@ -46,6 +47,10 @@ test("starts with one primary camera, neutral corrections and disabled archiving
   assert.equal(settings.profiles[0].contrast, 100);
   assert.equal(settings.profiles[0].imageSharpness, 0);
   assert.equal(settings.archiveEnabled, false);
+  assert.equal(settings.warmupEnabled, false);
+  assert.equal(settings.cropEnabled, true);
+  assert.equal(settings.archiveFormat, "png");
+  assert.equal(settings.archiveTemplate, "screenshot_{n}");
   assert.match(f.instructions.text, /only use it when the learner explicitly asks/i);
   assert.deepEqual(f.call("record-photo", { image: jpeg, profileName: "Camera 1" }), {});
   assert.equal(existsSync(join(f.directory, "photos")), false);
@@ -55,6 +60,11 @@ test("stores valid camera profiles and rejects inconsistent settings", t => {
   const f = fixture(t);
   const settings = configure(f);
   assert.deepEqual(JSON.parse(readFileSync(join(f.directory, "settings.json"))), settings);
+  const { deviceLabel, deviceOrigin, reconnectByLabel, ...olderProfile } = settings.profiles[0];
+  const { warmupEnabled, cropEnabled, archiveFormat, archiveTemplate, ...olderSettings } = settings;
+  assert.deepEqual(backend.validateSettings({ ...olderSettings, profiles: [olderProfile, settings.profiles[1]] }), settings);
+  assert.equal(f.call("save-settings", { ...settings, warmupEnabled: true }).settings.warmupEnabled, true);
+  assert.throws(() => f.call("save-settings", { ...settings, warmupEnabled: "true" }), /warmup/);
   assert.throws(() => f.call("save-settings", { ...settings, primaryId: "missing" }), /primary camera/);
   assert.throws(() => f.call("save-settings", { ...settings, archivePath: "relative" }), /absolute/);
   assert.equal(f.call("get-settings").settings.primaryId, settings.primaryId);
@@ -82,7 +92,7 @@ test("agent uses primary or named profile and returns native image, with one cla
 
 test("does not substitute an unconfigured camera, and cancels in-flight requests", async t => {
   const f = fixture(t);
-  await assert.rejects(f.tool().execute("call", {}, new AbortController().signal), /Choose a video source/);
+  await assert.rejects(f.tool().execute("call", {}, new AbortController().signal), /Choose a system camera/);
   configure(f);
   const controller = new AbortController();
   const result = f.tool().execute("call", {}, controller.signal);
@@ -98,7 +108,8 @@ test("does not substitute an unconfigured camera, and cancels in-flight requests
 test("archives manual and agent photos to the chosen folder only after enabling the archive", async t => {
   const f = fixture(t);
   const archivePath = join(f.directory, "custom-photos");
-  configure(f, true, archivePath);
+  const settings = configure(f, true, archivePath);
+  f.call("save-settings", { ...settings, archiveFormat: "jpeg" });
   assert.deepEqual(f.call("record-photo", { image: jpeg, profileName: "Notebook" }), { archived: true });
   const result = f.tool().execute("call", { camera: "board" }, new AbortController().signal);
   const { id } = f.notifications.at(-1).data;
@@ -106,7 +117,37 @@ test("archives manual and agent photos to the chosen folder only after enabling 
   f.call("complete-capture", { id, token: claim.token, image: jpeg });
   assert.equal((await result).details.archived, true);
   const files = readdirSync(archivePath);
-  assert.equal(files.length, 2);
+  assert.deepEqual(files.sort(), ["screenshot_1.jpg", "screenshot_2.jpg"]);
   for (const file of files) assert.equal(readFileSync(join(archivePath, file)).toString("base64"), jpeg.data);
   assert.throws(() => f.call("record-photo", { image: { ...jpeg, data: "AAAA" }, profileName: "Notebook" }), /Invalid JPEG/);
+});
+
+test("assembles PNG archives and applies numbered file names without changing the tutor JPEG", async t => {
+  const f = fixture(t);
+  const settings = configure(f, true);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH5sAAAAASUVORK5CYII=", "base64");
+  function upload() {
+    const id = randomUUID();
+    f.call("upload-photo-png", { id, index: 0, data: png.subarray(0, 30).toString("base64") });
+    f.call("upload-photo-png", { id, index: 1, data: png.subarray(30).toString("base64") });
+    return id;
+  }
+  const archivePath = join(f.directory, "photos");
+  assert.match(f.call("record-photo", { image: jpeg, profileName: "Notebook" }).warning, /PNG/);
+  assert.deepEqual(f.call("record-photo", { image: jpeg, profileName: "Notebook", pngUploadId: upload() }), { archived: true });
+  assert.deepEqual(readFileSync(join(archivePath, "screenshot_1.png")), png);
+  f.call("save-settings", { ...settings, archiveTemplate: "{name}_{date}_{time}_{n:03}" });
+  assert.throws(() => f.call("validate-photo-template", { template: "../{n}" }), /folder separators/);
+  assert.throws(() => f.call("validate-photo-template", { template: "{missing}" }), /Unknown/);
+  const result = f.tool().execute("call", { camera: "board" }, new AbortController().signal);
+  const { id } = f.notifications.at(-1).data;
+  const claim = f.call("claim-capture", { id });
+  assert.equal(claim.png, true);
+  f.call("complete-capture", { id, token: claim.token, image: jpeg, pngUploadId: upload() });
+  const response = await result;
+  assert.deepEqual(response.content[1], jpeg);
+  assert.equal(response.details.archived, true);
+  const [agentPng] = readdirSync(archivePath).filter(name => name.startsWith("Whiteboard_"));
+  assert.match(agentPng, /^Whiteboard_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_002\.png$/);
+  assert.deepEqual(readFileSync(join(archivePath, agentPng)), png);
 });

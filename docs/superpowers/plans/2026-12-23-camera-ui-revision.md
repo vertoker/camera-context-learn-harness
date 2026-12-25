@@ -1,5 +1,7 @@
 # Camera Context 0.2.0 UI revision
 
+> Historical UI plan. See the [showcase](../../../README.md#showcase) for the current interface.
+
 - [x] Replace custom control styles with the host's native settings row and button APIs, using Activity Heatmap and Drawing Pad as references.
 - [x] Move the live preview to the top of settings, keep it in view when scrolling, group profile, camera, and archive controls vertically, and autosave edits.
 - [x] Replace quick capture and the toolbar draft with a Camera item in the paperclip menu and a native modal for live preview and selecting a profile.

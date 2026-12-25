@@ -1,5 +1,7 @@
 # Camera Context
 
+> Original design, December 2026. For current features, Windows camera support, and setup screenshots, see the [README](../../../README.md).
+
 Camera Context brings photographs of physical learning materials into LearnHarness. Its main workflow is taking a photograph, writing a message, and sending the two together. A tutor can also take a photograph when the learner explicitly asks it to look through a camera.
 
 ## Approach

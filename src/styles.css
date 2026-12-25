@@ -1,36 +1,50 @@
-/* Host settings rows and buttons supply typography, colors and control sizing. */
-.cc-settings { display: flex; flex-direction: column; min-width: 0; gap: .75rem; }
-.cc-settings-preview { position: sticky; top: 0; z-index: 1; background: var(--card); display: flex; flex-direction: column; gap: .5rem; padding-bottom: .35rem; }
-.cc-settings-group { display: flex; flex-direction: column; gap: .5rem; min-width: 0; padding-top: .75rem; border-top: 1px solid var(--border); }
-.cc-settings-group > h3 { margin: 0; }
-.cc-row { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
-.cc-preview-bar { justify-content: space-between; min-height: 1.5rem; }
-.cc-profile-buttons { display: flex; align-items: center; justify-content: flex-end; gap: .375rem; }
-.cc-settings [data-plugin-setting] { min-width: 0; }
-.cc-save-status { margin: 0; overflow-wrap: anywhere; }
-.cc-preview-stage { position: relative; display: grid; place-items: center; min-width: 0; overflow: hidden; aspect-ratio: 16 / 9; background: var(--background); border: 1px solid var(--border); border-radius: .5rem; }
-.cc-settings .cc-preview-stage { max-height: clamp(9rem, 27vh, 13rem); }
-.cc-preview-stage > p { margin: 0; padding: 1rem; text-align: center; }
+/* Keep native controls; only arrange their settings rows and preview. */
+.cc-settings, .cc-stack, .cc-capture-dialog { display: flex; flex-direction: column; min-width: 0; gap: .5rem; }
+.cc-settings { container-type: inline-size; }
+.cc-row { display: flex; align-items: center; gap: .375rem; flex-wrap: wrap; }
+.cc-settings-heading { justify-content: space-between; }
+.cc-settings-heading h3, .cc-capture-dialog h2 { margin: 0; }
+.cc-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: .625rem; padding: .625rem; border: 1px solid var(--border); border-radius: .5rem; }
+.cc-profile-inputs { justify-content: start; }
+.cc-preview-bar { justify-content: flex-end; min-height: 1.5rem; flex-wrap: nowrap; }
+.cc-preview-bar > span, .cc-capture-footer > span { margin-right: auto; }
+.cc-preview-bar > span { white-space: nowrap; }
+.cc-icon-toggle[data-active] button { color: #44d199; border-color: color-mix(in srgb, #44d199 45%, var(--border)); background: color-mix(in srgb, #44d199 16%, var(--background)); }
+.cc-status { margin: 0; overflow-wrap: anywhere; }
+.cc-disclosure { border-top: 1px solid var(--border); }
+.cc-disclosure > summary { padding: .375rem 0; cursor: pointer; }
+.cc-disclosure-body { display: grid; gap: .5rem; padding: .25rem 0 .375rem; }
+.cc-reset { justify-self: end; }
+.cc-camera-columns { display: grid; gap: .75rem; }
+.cc-field-with-action { display: flex; align-items: center; gap: .375rem; }
+.cc-field-with-action > :first-child { flex: 1 1 auto; min-width: 0; }
+.cc-field-with-action > :last-child { flex: none; }
+.cc-settings [data-plugin-setting] > div:first-child, .cc-capture-dialog [data-plugin-setting] > div:first-child { gap: .75rem; padding-block: 0; }
+.cc-settings [data-plugin-setting] :is([data-thin-select], input:not([type="range"])),
+.cc-capture-dialog [data-plugin-setting] [data-thin-select] { width: 58%; min-width: 0; }
+.cc-preview-stage { position: relative; display: grid; place-items: center; min-width: 0; overflow: hidden; aspect-ratio: 16 / 9; background: var(--background); border: 1px solid var(--border); border-radius: .375rem; }
+.cc-settings .cc-preview-stage { max-height: 10.5rem; }
+.cc-preview-stage > p { margin: 0; padding: .75rem; text-align: center; overflow-wrap: anywhere; }
 .cc-preview { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #111; }
 .cc-preview-stage [hidden], .cc-settings [hidden], .cc-capture-dialog [hidden] { display: none; }
 
-[data-plugin-ui-dialog]:has(.cc-capture-dialog) { max-width: min(54rem, calc(100vw - 2rem)); }
-.cc-capture-dialog { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
-.cc-capture-dialog > h2 { margin: 0; }
-.cc-capture-layout { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr); gap: 1rem; }
-.cc-camera-list { display: flex; flex-direction: column; gap: .25rem; min-width: 0; border-right: 1px solid var(--border); padding-right: .75rem; }
-.cc-camera-profile, .cc-camera-profile > div { min-width: 0; }
-.cc-camera-profile[data-selected="true"] { background: var(--accent); border-radius: .375rem; }
-.cc-camera-profile button { justify-content: flex-start; width: 100%; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.cc-capture-body { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
-.cc-capture-body .cc-preview-stage { aspect-ratio: 4 / 3; max-height: 55vh; }
+[data-plugin-ui-dialog]:has(.cc-capture-dialog) { width: min(36rem, calc(100vw - 2rem)); max-width: none; }
+.cc-capture-dialog .cc-preview-stage { max-height: 54vh; }
 .cc-capture-footer { justify-content: flex-end; }
-.cc-capture-footer > span:first-child { margin-right: auto; }
+.cc-crop-layer { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); overflow: hidden; pointer-events: none; }
+.cc-crop-outline { position: absolute; inset: var(--crop-top) calc(100% - var(--crop-right)) calc(100% - var(--crop-bottom)) var(--crop-left); border: 2px solid #62efb4; box-shadow: 0 0 0 200vmax rgb(0 0 0 / .6), inset 0 0 0 1px rgb(0 0 0 / .65); }
+.cc-crop-handle { position: absolute; left: clamp(7px, var(--handle-x), calc(100% - 7px)); top: clamp(7px, var(--handle-y), calc(100% - 7px)); width: 32px; height: 32px; transform: translate(-50%, -50%); display: grid; place-items: center; pointer-events: auto; touch-action: none; user-select: none; cursor: nwse-resize; }
+.cc-crop-handle::after { content: ""; width: 14px; height: 14px; border: 2px solid #17382d; border-radius: 4px; background: #62efb4; }
+.cc-crop-handle:is([data-corner="top-right"], [data-corner="bottom-left"]) { cursor: nesw-resize; }
+.cc-crop-handle:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+.cc-fullscreen-dialog { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--card); color: var(--foreground); }
+.cc-viewport[data-fullscreen] { box-sizing: border-box; width: 100%; height: 100%; padding: .75rem; background: var(--card); }
+.cc-settings .cc-viewport[data-fullscreen] .cc-preview-stage,
+.cc-capture-dialog .cc-viewport[data-fullscreen] .cc-preview-stage { flex: 1; height: auto; max-height: none; min-height: 0; aspect-ratio: auto; }
 .cc-notice { margin: .75rem 0 0; overflow-wrap: anywhere; }
 .cc-tool-card { display: flex; flex-direction: column; gap: .375rem; min-width: 0; }
 .cc-tool-card img { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; border-radius: .375rem; }
-@media (max-width: 560px) {
-  .cc-capture-layout { grid-template-columns: minmax(0, 1fr); }
-  .cc-camera-list { flex-direction: row; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 0 0 .5rem; }
-  .cc-camera-profile { flex: 0 0 auto; }
+@container (min-width: 28rem) {
+  .cc-workspace { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .cc-camera-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

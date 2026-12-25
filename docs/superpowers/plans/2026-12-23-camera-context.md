@@ -1,5 +1,7 @@
 # Camera Context Implementation Plan
 
+> Initial 0.1.0 plan. For installation and the current workflow, see the [README](../../../README.md).
+
 **Goal** — Let the learner and the existing LearnHarness agents capture physical materials and use the photographs as native chat images.
 
 **Architecture** — The browser owns camera access and transformation. The backend owns configuration, optional archival storage and a cancellable request/response bridge for native agent tools. A frontend submission interceptor delivers manual photographs on existing host acceptance boundaries.
